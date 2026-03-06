@@ -1,0 +1,829 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=yes">
+    <title>ZMIS - Zone Management Information System</title>
+    
+    <!-- Tailwind CSS CDN -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    
+    <!-- Font Awesome for icons -->
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.0.0-beta3/css/all.min.css">
+    
+    <!-- XLSX for Excel processing -->
+    <script src="https://cdn.sheetjs.com/xlsx-0.20.1/package/dist/xlsx.full.min.js"></script>
+    
+    <!-- Supabase JS -->
+    <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+    
+    <!-- React and ReactDOM -->
+    <script src="https://cdn.jsdelivr.net/npm/react@18.2.0/umd/react.production.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/react-dom@18.2.0/umd/react-dom.production.min.js"></script>
+    
+    <!-- Babel for JSX -->
+    <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+    
+    <style>
+        /* ========== Custom Styles ========== */
+        @keyframes blob { 0%,100%{transform:translate(0,0) scale(1);} 33%{transform:translate(30px,-50px) scale(1.1);} 66%{transform:translate(-20px,20px) scale(0.9);} }
+        @keyframes float { 0%,100%{transform:translateY(0);} 50%{transform:translateY(-10px);} }
+        @keyframes glow { 0%,100%{box-shadow:0 0 20px #22c55e80,0 0 40px #22c55e40;} 50%{box-shadow:0 0 30px #22c55eb3,0 0 60px #22c55e80;} }
+        .animate-blob{animation:blob 7s infinite;}
+        .animation-delay-2000{animation-delay:2s;}
+        .animation-delay-4000{animation-delay:4s;}
+        .animate-float{animation:float 3s ease-in-out infinite;}
+        .glow-card{animation:glow 3s ease-in-out infinite;}
+        .glow-card:hover{animation:glow 2s ease-in-out infinite;transform:translateY(-5px);}
+        .gradient-primary{background:linear-gradient(to right,#16a34a,#059669,#0d9488);}
+        .school-card{background:white;border-radius:1rem;overflow:hidden;box-shadow:0 10px 25px -5px rgba(0,0,0,0.1);transition:all 0.3s;}
+        .school-card:hover{transform:translateY(-5px);box-shadow:0 20px 30px -10px #00800080;}
+        .login-card{background:white;border:2px solid transparent;border-radius:1.5rem;background-clip:padding-box;box-shadow:0 20px 40px -15px #00800080;animation:borderGlow 3s ease-in-out infinite;}
+        @keyframes borderGlow{0%,100%{border-color:#22c55e;box-shadow:0 0 20px #22c55e80;}50%{border-color:#10b981;box-shadow:0 0 30px #10b981b3;}}
+        .login-input{border:1px solid #e5e7eb;transition:all 0.3s;}
+        .login-input:focus{border-color:#22c55e;box-shadow:0 0 0 3px #22c55e40;outline:none;}
+        .loading-spinner{width:40px;height:40px;border:4px solid #f3f3f3;border-top:4px solid #22c55e;border-radius:50%;animation:spin 1s linear infinite;}
+        @keyframes spin{0%{transform:rotate(0deg);}100%{transform:rotate(360deg);}}
+        .editable-field{cursor:pointer;transition:all 0.2s;padding:2px 4px;border-radius:4px;}
+        .editable-field:hover{background-color:#f0fdf4;outline:1px solid #22c55e;}
+        .error-banner{background:#fee2e2;color:#b91c1c;padding:10px;border-radius:5px;margin:10px;}
+        .teacher-table{max-height:400px;overflow-y:auto;border:1px solid #e5e7eb;border-radius:0.5rem;}
+        .teacher-table table{width:100%;border-collapse:collapse;}
+        .teacher-table th{background:#f3f4f6;position:sticky;top:0;}
+        .teacher-table td,.teacher-table th{padding:8px;text-align:left;border-bottom:1px solid #e5e7eb;}
+    </style>
+</head>
+<body class="bg-gradient-to-br from-gray-100 to-gray-200 min-h-screen">
+    <div id="root"></div>
+
+    <script type="text/babel">
+        // ==================== GLOBAL ERROR HANDLER ====================
+        window.onerror = function(msg, url, line, col, error) {
+            document.body.innerHTML = `<div class="error-banner"><strong>Fatal Error:</strong> ${msg} at line ${line}</div>`;
+            return false;
+        };
+
+        // ==================== POLYFILL for Promise.finally ====================
+        if (!Promise.prototype.finally) {
+            Promise.prototype.finally = function(callback) {
+                const promise = this;
+                return promise.then(
+                    value => Promise.resolve(callback()).then(() => value),
+                    reason => Promise.resolve(callback()).then(() => { throw reason; })
+                );
+            };
+        }
+
+        // ==================== TIMEOUT UTILITY ====================
+        function fetchWithTimeout(promise, timeoutMs = 10000, errorMsg = 'Request timeout') {
+            return Promise.race([
+                promise,
+                new Promise((_, reject) => setTimeout(() => reject(new Error(errorMsg)), timeoutMs))
+            ]);
+        }
+
+        // ==================== CONFIGURATION ====================
+        const { createClient } = supabase;
+
+        const supabaseUrl = 'https://qysnadxqzcaewzddkllo.supabase.co';
+        const supabaseAnonKey = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InF5c25hZHhxemNhZXd6ZGRrbGxvIiwicm9sZSI6ImFub24iLCJpYXQiOjE3NzE0NzkyNzYsImV4cCI6MjA4NzA1NTI3Nn0.4B0J80pXFGcGHmNoKrIKvUflzBJ4AvGV4JhdP5VYOew';
+
+        const supabaseClient = createClient(supabaseUrl, supabaseAnonKey);
+        console.log('Supabase client created');
+
+        const zoneList = [
+            "Balang'ombe", "Chadabwa", "Chankhandwe", "Chikanga", "CHING'OMBE",
+            "Chiseka", "Chowo", "Kang'oma", "Kanjedza", "Kunthulu", "MALIKHA",
+            "Matapila", "Mchemani", "Mitundu", "Mtenthera", "Nathenje",
+            "Nkhoma", "Pimbiri", "Thawale"
+        ];
+
+        // ==================== LOADING COMPONENT ====================
+        const LoadingSpinner = () => (
+            <div className="flex justify-center items-center py-12">
+                <div className="loading-spinner"></div>
+                <p className="ml-3 text-gray-600">Loading...</p>
+            </div>
+        );
+
+        // ==================== LOGIN PAGE ====================
+        const LoginPage = () => {
+            const [email, setEmail] = React.useState('');
+            const [password, setPassword] = React.useState('');
+            const [loading, setLoading] = React.useState(false);
+            const [error, setError] = React.useState(null);
+
+            const handleLogin = async (e) => {
+                e.preventDefault();
+                setLoading(true);
+                setError(null);
+                try {
+                    console.log('Attempting login with', email);
+                    const { error } = await fetchWithTimeout(
+                        supabaseClient.auth.signInWithPassword({
+                            email: email.toLowerCase().trim(),
+                            password
+                        }),
+                        15000,
+                        'Login timeout'
+                    );
+                    if (error) throw error;
+                    console.log('Login successful');
+                } catch (err) {
+                    console.error('Login error:', err);
+                    setError(err.message);
+                } finally {
+                    setLoading(false);
+                }
+            };
+
+            return (
+                <div className="min-h-screen flex items-center justify-center p-4 relative overflow-hidden bg-gradient-to-br from-gray-100 to-gray-200">
+                    <div className="absolute inset-0">
+                        <div className="absolute top-0 -left-4 w-72 h-72 bg-green-300/30 rounded-full mix-blend-multiply filter blur-xl animate-blob"></div>
+                        <div className="absolute top-0 -right-4 w-72 h-72 bg-emerald-300/30 rounded-full mix-blend-multiply filter blur-xl animate-blob animation-delay-2000"></div>
+                        <div className="absolute -bottom-8 left-20 w-72 h-72 bg-teal-300/30 rounded-full mix-blend-multiply filter blur-xl animate-blob animation-delay-4000"></div>
+                    </div>
+                    
+                    <div className="relative w-full max-w-md">
+                        <div className="login-card p-8 shadow-2xl">
+                            <div className="text-center mb-6">
+                                <div className="w-24 h-24 mx-auto mb-4 bg-gradient-primary rounded-full flex items-center justify-center animate-float">
+                                    <i className="fas fa-school text-4xl text-white"></i>
+                                </div>
+                                <h1 className="text-3xl font-bold text-gray-800">ZMIS</h1>
+                                <p className="text-sm text-gray-600">Zone Management Information System</p>
+                            </div>
+                            
+                            <form onSubmit={handleLogin} className="space-y-5">
+                                <div>
+                                    <label className="block text-sm font-medium text-gray-700 mb-1">Zone Email</label>
+                                    <div className="relative">
+                                        <i className="fas fa-envelope absolute left-3 top-3 text-gray-400"></i>
+                                        <input 
+                                            type="email" 
+                                            value={email} 
+                                            onChange={e => setEmail(e.target.value)} 
+                                            placeholder="malikha@llre.emis" 
+                                            className="login-input w-full pl-10 pr-4 py-2 rounded-lg bg-white" 
+                                            required 
+                                        />
+                                    </div>
+                                </div>
+                                
+                                <div>
+                                    <label className="block text-sm font-medium text-gray-700 mb-1">Password</label>
+                                    <div className="relative">
+                                        <i className="fas fa-lock absolute left-3 top-3 text-gray-400"></i>
+                                        <input 
+                                            type="password" 
+                                            value={password} 
+                                            onChange={e => setPassword(e.target.value)} 
+                                            className="login-input w-full pl-10 pr-4 py-2 rounded-lg bg-white" 
+                                            required 
+                                        />
+                                    </div>
+                                </div>
+                                
+                                {error && (
+                                    <div className="bg-red-50 text-red-600 p-3 rounded-lg text-sm border border-red-200">
+                                        <i className="fas fa-exclamation-circle mr-2"></i>
+                                        {error}
+                                    </div>
+                                )}
+                                
+                                <button 
+                                    type="submit" 
+                                    disabled={loading} 
+                                    className="w-full gradient-primary text-white py-3 rounded-lg font-semibold hover:opacity-90 transition-all duration-300 disabled:opacity-50 shadow-lg shadow-green-500/30"
+                                >
+                                    {loading ? (
+                                        <><i className="fas fa-spinner fa-spin mr-2"></i>Loading...</>
+                                    ) : (
+                                        <><i className="fas fa-sign-in-alt mr-2"></i>Login</>
+                                    )}
+                                </button>
+                            </form>
+                            
+                            <div className="mt-6 text-center">
+                                <p className="text-xs text-gray-500 mb-2">Quick select:</p>
+                                <div className="flex flex-wrap gap-1 justify-center">
+                                    {['malikha','chowo','chingombe','mitundu'].map(zone => (
+                                        <span 
+                                            key={zone} 
+                                            className="px-3 py-1 bg-green-50 text-green-700 rounded-full text-xs cursor-pointer hover:bg-green-100 border border-green-200" 
+                                            onClick={() => setEmail(zone + '@llre.emis')}
+                                        >
+                                            {zone}@llre.emis
+                                        </span>
+                                    ))}
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            );
+        };
+
+        // ==================== SCHOOL CARDS (simplified) ====================
+        const SchoolCards = ({ schools, zoneName, onSchoolUpdate }) => {
+            if (!schools || schools.length === 0) {
+                return (
+                    <div className="text-center py-12 bg-white/80 backdrop-blur-sm rounded-2xl shadow">
+                        <i className="fas fa-school text-4xl text-green-400 mb-3"></i>
+                        <p className="text-gray-600">No schools found in this zone</p>
+                        <p className="text-xs text-gray-400 mt-2">Upload enrollment data to add schools</p>
+                    </div>
+                );
+            }
+
+            const getRatioColor = (ratio) => {
+                const numRatio = parseFloat(ratio);
+                if (isNaN(numRatio) || numRatio === 0) return 'text-gray-600';
+                if (numRatio < 30) return 'text-green-600';
+                if (numRatio < 50) return 'text-yellow-600';
+                return 'text-red-600';
+            };
+
+            const handleEdit = async (school, field, currentValue) => {
+                const newValue = prompt(`Enter new ${field === 'num_teachers' ? 'teacher count' : 'learner count'} for ${school.name}:`, currentValue);
+                if (newValue === null) return;
+                
+                const numValue = parseInt(newValue);
+                if (isNaN(numValue) || numValue < 0) {
+                    alert('Please enter a valid positive number.');
+                    return;
+                }
+
+                const updateData = { [field]: numValue };
+                if (field === 'num_teachers' || field === 'num_learners') {
+                    const newTeachers = field === 'num_teachers' ? numValue : school.num_teachers;
+                    const newLearners = field === 'num_learners' ? numValue : school.num_learners;
+                    updateData.ratio = newTeachers > 0 ? (newLearners / newTeachers).toFixed(1) : '0';
+                }
+
+                const { error } = await supabaseClient
+                    .from('schools')
+                    .update(updateData)
+                    .eq('emis_number', school.emis_number);
+
+                if (error) {
+                    alert('Error updating: ' + error.message);
+                } else {
+                    onSchoolUpdate();
+                }
+            };
+
+            return (
+                <div>
+                    <h3 className="font-bold mb-3">Schools ({schools.length})</h3>
+                    <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                        {schools.map(school => {
+                            const ratio = school.ratio ? Number(school.ratio).toFixed(1) : '0';
+                            return (
+                                <div key={school.emis_number} className="school-card group">
+                                    <div className="gradient-primary px-4 py-3">
+                                        <h3 className="font-bold text-white truncate" title={school.name}>
+                                            {school.name}
+                                        </h3>
+                                        {school.emis_number && (
+                                            <p className="text-xs text-green-100 mt-1">
+                                                <i className="fas fa-hashtag mr-1"></i>
+                                                EMIS: {school.emis_number}
+                                            </p>
+                                        )}
+                                    </div>
+                                    <div className="p-3">
+                                        <p className="text-xs text-gray-500 mb-2">
+                                            <i className="fas fa-map-marker-alt text-green-500 mr-1"></i>
+                                            DEV: {school.dev || 'N/A'}
+                                        </p>
+                                        <div className="grid grid-cols-3 gap-2 text-center text-xs">
+                                            <div className="bg-gray-50 p-2 rounded">
+                                                <i className="fas fa-users text-blue-500 mb-1"></i>
+                                                <p>Teachers</p>
+                                                <p 
+                                                    className="font-bold editable-field" 
+                                                    onClick={() => handleEdit(school, 'num_teachers', school.num_teachers)}
+                                                >
+                                                    {school.num_teachers || 0} <i className="fas fa-pen text-gray-400 ml-1 text-[8px]"></i>
+                                                </p>
+                                            </div>
+                                            <div className="bg-gray-50 p-2 rounded">
+                                                <i className="fas fa-book-open text-purple-500 mb-1"></i>
+                                                <p>Learners</p>
+                                                <p 
+                                                    className="font-bold editable-field" 
+                                                    onClick={() => handleEdit(school, 'num_learners', school.num_learners)}
+                                                >
+                                                    {school.num_learners || 0} <i className="fas fa-pen text-gray-400 ml-1 text-[8px]"></i>
+                                                </p>
+                                            </div>
+                                            <div className={`bg-green-50 p-2 rounded ${getRatioColor(ratio)}`}>
+                                                <p>Ratio</p>
+                                                <p className="font-bold">1:{ratio}</p>
+                                            </div>
+                                        </div>
+                                    </div>
+                                </div>
+                            );
+                        })}
+                    </div>
+                </div>
+            );
+        };
+
+        // ==================== ZONE EXTRA INPUTS ====================
+        const ZoneExtraInputs = ({ zoneId, onUpdate }) => {
+            const [aux, setAux] = React.useState(0);
+            const [cdss, setCdss] = React.useState(0);
+            const [loading, setLoading] = React.useState(true);
+            const [saving, setSaving] = React.useState(false);
+
+            React.useEffect(() => {
+                if (zoneId) fetchExtra();
+            }, [zoneId]);
+
+            const fetchExtra = async () => {
+                setLoading(true);
+                const { data, error } = await supabaseClient
+                    .from('zone_extra')
+                    .select('*')
+                    .eq('zone_id', zoneId)
+                    .maybeSingle();
+
+                if (data) {
+                    setAux(data.aux_count || 0);
+                    setCdss(data.cdss_teachers || 0);
+                } else {
+                    setAux(0); setCdss(0);
+                }
+                setLoading(false);
+            };
+
+            const saveExtra = async () => {
+                setSaving(true);
+                const { error } = await supabaseClient
+                    .from('zone_extra')
+                    .upsert({
+                        zone_id: zoneId,
+                        aux_count: aux,
+                        cdss_teachers: cdss,
+                        updated_at: new Date()
+                    }, { onConflict: 'zone_id' });
+
+                if (error) alert('Error saving: ' + error.message);
+                else onUpdate();
+                setSaving(false);
+            };
+
+            if (loading) return <div className="text-sm text-gray-500">Loading...</div>;
+
+            return (
+                <div className="bg-white p-4 rounded-xl shadow mb-4">
+                    <h3 className="font-bold mb-3">Zone Manual Entries</h3>
+                    <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                        <div>
+                            <label className="block text-sm font-medium text-gray-700 mb-1">Auxiliary Staff</label>
+                            <div className="flex items-center space-x-2">
+                                <button onClick={() => setAux(Math.max(0, aux-1))} className="px-2 py-1 bg-gray-200 rounded">-</button>
+                                <input type="number" min="0" value={aux} onChange={e => setAux(parseInt(e.target.value)||0)} className="w-20 text-center border rounded p-1" />
+                                <button onClick={() => setAux(aux+1)} className="px-2 py-1 bg-gray-200 rounded">+</button>
+                            </div>
+                        </div>
+                        <div>
+                            <label className="block text-sm font-medium text-gray-700 mb-1">CDSS Teachers</label>
+                            <div className="flex items-center space-x-2">
+                                <button onClick={() => setCdss(Math.max(0, cdss-1))} className="px-2 py-1 bg-gray-200 rounded">-</button>
+                                <input type="number" min="0" value={cdss} onChange={e => setCdss(parseInt(e.target.value)||0)} className="w-20 text-center border rounded p-1" />
+                                <button onClick={() => setCdss(cdss+1)} className="px-2 py-1 bg-gray-200 rounded">+</button>
+                            </div>
+                        </div>
+                    </div>
+                    <div className="mt-3 text-right">
+                        <button onClick={saveExtra} disabled={saving} className="px-4 py-2 bg-green-600 text-white rounded-lg hover:bg-green-700 disabled:opacity-50">
+                            {saving ? 'Saving...' : 'Save Zone Data'}
+                        </button>
+                    </div>
+                </div>
+            );
+        };
+
+        // ==================== UPLOAD EXCEL (simplified, only Sheet2) ====================
+        const UploadExcel = ({ zoneId, zoneName, onUploadComplete }) => {
+            const [uploading, setUploading] = React.useState(false);
+            const [error, setError] = React.useState(null);
+            const [success, setSuccess] = React.useState(false);
+            const [uploadProgress, setUploadProgress] = React.useState(0);
+
+            const findSheet = (wb, keywords) => {
+                for (const name of wb.SheetNames) {
+                    const lower = name.toLowerCase();
+                    if (keywords.some(k => lower.includes(k.toLowerCase()))) {
+                        return wb.Sheets[name];
+                    }
+                }
+                return null;
+            };
+
+            const processExcel = async (file) => {
+                if (!zoneId) {
+                    setError('Zone ID not available. Please log out and log in again.');
+                    return;
+                }
+
+                setUploading(true);
+                setError(null);
+                setSuccess(false);
+                setUploadProgress(10);
+
+                try {
+                    const data = await file.arrayBuffer();
+                    setUploadProgress(20);
+                    const wb = XLSX.read(data);
+                    
+                    const enrollSheet = findSheet(wb, ['allocation', 'enrollment', 'enrol']);
+                    if (!enrollSheet) throw new Error('Required sheet "Allocation&enrollment" not found.');
+
+                    setUploadProgress(30);
+
+                    const enrollData = XLSX.utils.sheet_to_json(enrollSheet, { header: 1 });
+                    
+                    let headerRowIdx = -1, emisCol = -1, schoolNameCol = -1;
+                    for (let i = 0; i < enrollData.length; i++) {
+                        const row = enrollData[i];
+                        if (!row) continue;
+                        for (let j = 0; j < row.length; j++) {
+                            const cell = row[j]?.toString().toLowerCase() || '';
+                            if (cell.includes('school name')) {
+                                headerRowIdx = i;
+                                schoolNameCol = j;
+                                break;
+                            }
+                        }
+                        if (headerRowIdx !== -1) break;
+                    }
+                    if (headerRowIdx === -1) throw new Error('Could not find "School Name" header.');
+
+                    const headerRow = enrollData[headerRowIdx];
+                    for (let j = 0; j < headerRow.length; j++) {
+                        if (headerRow[j]?.toString().toLowerCase().includes('emis')) {
+                            emisCol = j;
+                            break;
+                        }
+                    }
+
+                    const dataStartRow = headerRowIdx + 2;
+                    const schoolsToUpsert = [];
+
+                    for (let i = dataStartRow; i < enrollData.length; i++) {
+                        const row = enrollData[i];
+                        if (!row || row.length === 0) continue;
+                        
+                        let emis = null;
+                        if (emisCol !== -1 && row[emisCol]) emis = row[emisCol]?.toString().trim();
+                        const schoolName = (schoolNameCol !== -1 && row[schoolNameCol]) ? row[schoolNameCol]?.toString().trim() : null;
+                        if (!emis && !schoolName) continue;
+
+                        const dev = row[3]?.toString().trim();
+
+                        let totalLearners = 0;
+                        for (let col = 4; col <= 19; col++) {
+                            const val = row[col];
+                            if (typeof val === 'number') totalLearners += val;
+                            else if (typeof val === 'string') {
+                                const num = parseFloat(val.replace(/[^0-9.-]/g, ''));
+                                if (!isNaN(num)) totalLearners += num;
+                            }
+                        }
+
+                        let totalTeachers = 0;
+                        for (let col = 21; col <= 28; col++) {
+                            const val = row[col];
+                            if (typeof val === 'number') totalTeachers += val;
+                            else if (typeof val === 'string') {
+                                const num = parseFloat(val.replace(/[^0-9.-]/g, ''));
+                                if (!isNaN(num)) totalTeachers += num;
+                            }
+                        }
+
+                        const ratio = totalTeachers > 0 ? (totalLearners / totalTeachers).toFixed(1) : '0';
+
+                        schoolsToUpsert.push({
+                            emis_number: emis || schoolName,
+                            zone_id: zoneId,
+                            name: schoolName || 'Unknown',
+                            dev: dev,
+                            num_teachers: totalTeachers,
+                            num_learners: totalLearners,
+                            ratio: ratio,
+                            updated_at: new Date()
+                        });
+                    }
+
+                    setUploadProgress(60);
+
+                    if (schoolsToUpsert.length > 0) {
+                        const { error: upsertError } = await supabaseClient
+                            .from('schools')
+                            .upsert(schoolsToUpsert, { onConflict: 'emis_number' });
+
+                        if (upsertError) throw upsertError;
+                    }
+
+                    setUploadProgress(100);
+                    setSuccess(true);
+                    alert(`✅ Successfully processed ${schoolsToUpsert.length} schools.`);
+                    onUploadComplete();
+                    
+                } catch (err) {
+                    console.error('Upload error:', err);
+                    setError(err.message);
+                } finally {
+                    setUploading(false);
+                    setTimeout(() => setUploadProgress(0), 1000);
+                }
+            };
+
+            return (
+                <div className="bg-white rounded-2xl p-4 shadow">
+                    <div className="flex justify-between items-center mb-3">
+                        <h3 className="text-gray-800 font-semibold flex items-center">
+                            <i className="fas fa-upload text-green-600 mr-2"></i>
+                            Upload Monthly Return
+                        </h3>
+                        {zoneName && <span className="text-xs bg-green-100 text-green-700 px-2 py-1 rounded-full"><i className="fas fa-map-pin mr-1"></i>{zoneName}</span>}
+                    </div>
+                    
+                    <div className="border-2 border-dashed border-green-300 rounded-xl p-4 text-center hover:border-green-500 transition-all duration-300 bg-green-50/30">
+                        <input type="file" accept=".xlsx,.xls" id="excel-upload" className="hidden" onChange={e => e.target.files[0] && processExcel(e.target.files[0])} disabled={uploading || success} />
+                        <label htmlFor="excel-upload" className="cursor-pointer block">
+                            <i className={`fas fa-file-excel text-4xl text-green-600 mb-2 ${uploading ? 'fa-spin' : ''}`}></i>
+                            <p className="text-sm text-gray-700 font-medium">
+                                {uploading ? 'Processing...' : success ? 'Upload Complete!' : 'Click to upload Excel'}
+                            </p>
+                            <p className="text-xs text-gray-500 mt-1">
+                                {uploading ? `Please wait... ${uploadProgress}%` : 'Sheet2 only (Allocation&enrollment)'}
+                            </p>
+                        </label>
+                        {uploading && (
+                            <div className="mt-2 w-full bg-gray-200 rounded-full h-1.5">
+                                <div className="bg-green-600 h-1.5 rounded-full transition-all duration-300" style={{ width: `${uploadProgress}%` }}></div>
+                            </div>
+                        )}
+                        {error && <p className="text-xs text-red-600 mt-2 bg-red-50 p-2 rounded"><i className="fas fa-exclamation-triangle mr-1"></i>{error}</p>}
+                    </div>
+                    <div className="mt-3 text-xs text-gray-500">
+                        <p><i className="fas fa-info-circle mr-1"></i>Sheet name: "Allocation&enrollment" (updates schools).</p>
+                    </div>
+                </div>
+            );
+        };
+
+        // ==================== ATTENDANCE BUTTON ====================
+        const AttendanceButton = ({ officerId, onMarked }) => {
+            const [loading, setLoading] = React.useState(false);
+            const [error, setError] = React.useState(null);
+            const [success, setSuccess] = React.useState(false);
+
+            const markAttendance = async () => {
+                if (!officerId) { setError('Officer ID not available.'); return; }
+                setLoading(true); setError(null);
+                try {
+                    const position = await new Promise((resolve, reject) => navigator.geolocation.getCurrentPosition(resolve, reject, { enableHighAccuracy: true, timeout: 10000 }));
+                    const today = new Date().toISOString().split('T')[0];
+                    const { data: existing } = await supabaseClient.from('attendance').select('*').eq('officer_id', officerId).eq('attendance_date', today).maybeSingle();
+                    if (existing) throw new Error('Attendance already marked for today');
+                    const { error: insertError } = await supabaseClient.from('attendance').insert({ officer_id: officerId, attendance_date: today, location_lat: position.coords.latitude, location_lng: position.coords.longitude, created_at: new Date() });
+                    if (insertError) throw insertError;
+                    setSuccess(true); onMarked(); setTimeout(() => setSuccess(false), 3000);
+                } catch (err) {
+                    setError(err.code === 1 ? 'Location access denied' : err.message);
+                } finally { setLoading(false); }
+            };
+
+            return (
+                <div className="relative">
+                    <button onClick={markAttendance} disabled={loading || success} className={`px-3 py-2 rounded-lg text-white flex items-center space-x-2 transition-all duration-300 ${success ? 'bg-green-500' : 'bg-green-600 hover:bg-green-700'} disabled:opacity-50`}>
+                        <i className={`fas ${loading ? 'fa-spinner fa-spin' : success ? 'fa-check' : 'fa-calendar-check'}`}></i>
+                        <span className="text-sm">{loading ? 'Marking...' : success ? 'Marked!' : 'Attendance'}</span>
+                    </button>
+                    {error && <div className="absolute top-full mt-2 right-0 bg-red-500 text-white text-xs p-2 rounded-lg shadow-lg whitespace-nowrap z-10">{error}</div>}
+                </div>
+            );
+        };
+
+        // ==================== OFFICER DASHBOARD ====================
+        const OfficerPage = ({ profile }) => {
+            const [schools, setSchools] = React.useState([]);
+            const [attendance, setAttendance] = React.useState(null);
+            const [loading, setLoading] = React.useState(true);
+            const [zoneExtra, setZoneExtra] = React.useState(null);
+
+            const fetchSchools = React.useCallback(async () => {
+                if (!profile?.zone_id) return;
+                const { data, error } = await supabaseClient.from('schools').select('*').eq('zone_id', profile.zone_id).order('name');
+                if (!error) setSchools(data || []);
+            }, [profile?.zone_id]);
+
+            const fetchZoneExtra = React.useCallback(async () => {
+                if (!profile?.zone_id) return;
+                const { data } = await supabaseClient.from('zone_extra').select('*').eq('zone_id', profile.zone_id).maybeSingle();
+                setZoneExtra(data || { aux_count: 0, cdss_teachers: 0 });
+            }, [profile?.zone_id]);
+
+            const checkAttendance = React.useCallback(async () => {
+                if (!profile?.id) return;
+                const today = new Date().toISOString().split('T')[0];
+                const { data } = await supabaseClient.from('attendance').select('*').eq('officer_id', profile.id).eq('attendance_date', today).maybeSingle();
+                setAttendance(data);
+            }, [profile?.id]);
+
+            const loadAll = React.useCallback(async () => {
+                console.log('Loading officer data...');
+                await Promise.all([fetchSchools(), fetchZoneExtra(), checkAttendance()]);
+                setLoading(false);
+            }, [fetchSchools, fetchZoneExtra, checkAttendance]);
+
+            React.useEffect(() => { if (profile?.zone_id) loadAll(); }, [profile]);
+
+            if (loading) return <LoadingSpinner />;
+
+            const totalTeachers = schools.reduce((sum, s) => sum + (s.num_teachers || 0), 0);
+            const totalLearners = schools.reduce((sum, s) => sum + (s.num_learners || 0), 0);
+            const totalAux = zoneExtra?.aux_count || 0;
+            const totalCdss = zoneExtra?.cdss_teachers || 0;
+            const overallRatio = totalTeachers > 0 ? (totalLearners / totalTeachers).toFixed(1) : '0';
+
+            return (
+                <div className="min-h-screen bg-gray-50">
+                    {/* Header */}
+                    <div className="gradient-primary text-white p-4 shadow-lg">
+                        <div className="flex justify-between items-center">
+                            <div>
+                                <div className="flex items-center space-x-2"><i className="fas fa-map-marked-alt text-xl"></i><h1 className="text-xl font-bold">{profile?.zones?.name || 'Unknown'} Zone</h1></div>
+                                <p className="text-sm opacity-90 mt-1"><i className="fas fa-envelope mr-1"></i>{profile?.email}</p>
+                            </div>
+                            <div className="flex items-center space-x-2">
+                                <AttendanceButton officerId={profile?.id} onMarked={checkAttendance} />
+                                <button onClick={() => supabaseClient.auth.signOut()} className="p-2 bg-white/20 rounded-lg hover:bg-white/30 transition-all duration-300" title="Logout"><i className="fas fa-sign-out-alt"></i></button>
+                            </div>
+                        </div>
+                        {attendance && <div className="mt-2 text-xs bg-green-500/30 p-2 rounded-lg flex items-center"><i className="fas fa-check-circle mr-1"></i>Present Today at {new Date(attendance.created_at).toLocaleTimeString()}</div>}
+                    </div>
+
+                    <div className="p-4">
+                        {/* Zone Summary */}
+                        <div className="bg-gradient-primary text-white rounded-xl p-4 mb-4 shadow-lg">
+                            <h3 className="font-bold text-lg mb-2">{profile?.zones?.name} Zone Summary</h3>
+                            <div className="grid grid-cols-2 md:grid-cols-5 gap-2 text-center">
+                                <div><p className="text-xs opacity-90">Schools</p><p className="text-xl font-bold">{schools.length}</p></div>
+                                <div><p className="text-xs opacity-90">Teachers</p><p className="text-xl font-bold">{totalTeachers}</p></div>
+                                <div><p className="text-xs opacity-90">Auxiliary</p><p className="text-xl font-bold">{totalAux}</p></div>
+                                <div><p className="text-xs opacity-90">CDSS Teachers</p><p className="text-xl font-bold">{totalCdss}</p></div>
+                                <div><p className="text-xs opacity-90">Learners</p><p className="text-xl font-bold">{totalLearners}</p></div>
+                                <div className="col-span-2 md:col-span-5"><p className="text-xs opacity-90">Overall Ratio</p><p className="text-xl font-bold">1:{overallRatio}</p></div>
+                            </div>
+                        </div>
+
+                        <ZoneExtraInputs zoneId={profile?.zone_id} onUpdate={fetchZoneExtra} />
+                        <div className="mb-4">
+                            <UploadExcel zoneId={profile?.zone_id} zoneName={profile?.zones?.name} onUploadComplete={fetchSchools} />
+                        </div>
+                        <SchoolCards schools={schools} zoneName={profile?.zones?.name} onSchoolUpdate={fetchSchools} />
+                    </div>
+                </div>
+            );
+        };
+
+        // ==================== ZONE CARDS (Admin) ====================
+        const ZoneCards = ({ zones }) => {
+            const zoneDataMap = new Map();
+            zones.forEach(zone => zoneDataMap.set(zone.zone_name, zone));
+
+            return (
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                    {zoneList.map(zoneName => {
+                        const zone = zoneDataMap.get(zoneName);
+                        return (
+                            <div key={zoneName} className="school-card">
+                                <div className="gradient-primary px-4 py-3">
+                                    <h3 className="font-bold text-white">{zoneName}</h3>
+                                    <p className="text-xs text-green-100">{zoneName.toLowerCase().replace(/[^a-z]/g, '')}@llre.emis</p>
+                                </div>
+                                <div className="p-3">
+                                    {zone ? (
+                                        <div className="grid grid-cols-2 gap-2">
+                                            <div className="text-center"><p className="text-xs text-gray-500">Schools</p><p className="font-bold">{zone.school_count || 0}</p></div>
+                                            <div className="text-center"><p className="text-xs text-gray-500">Teachers</p><p className="font-bold">{zone.total_teachers || 0}</p></div>
+                                            <div className="text-center"><p className="text-xs text-gray-500">Aux</p><p className="font-bold">{zone.total_aux || 0}</p></div>
+                                            <div className="text-center"><p className="text-xs text-gray-500">Learners</p><p className="font-bold">{zone.total_learners || 0}</p></div>
+                                            <div className="text-center col-span-2"><p className="text-xs text-green-600">Ratio</p><p className="font-bold text-green-600">1:{zone.overall_ratio?.toFixed(1) || '0'}</p></div>
+                                        </div>
+                                    ) : (
+                                        <div className="text-center py-3"><p className="text-sm text-gray-400">No data uploaded yet</p><p className="text-xs text-gray-500 mt-1">Awaiting first return</p></div>
+                                    )}
+                                </div>
+                            </div>
+                        );
+                    })}
+                </div>
+            );
+        };
+
+        // ==================== ADMIN DASHBOARD ====================
+        const AdminPage = ({ profile }) => {
+            const [zones, setZones] = React.useState([]);
+            const [loading, setLoading] = React.useState(true);
+            const fetchedRef = React.useRef(false);
+
+            const fetchZones = React.useCallback(async () => {
+                const { data, error } = await supabaseClient.from('zone_stats').select('*');
+                if (!error) setZones(data || []);
+                setLoading(false);
+            }, []);
+
+            React.useEffect(() => { if (!fetchedRef.current) { fetchedRef.current = true; fetchZones(); } }, []);
+
+            const logout = async () => await supabaseClient.auth.signOut();
+
+            const totals = zones.reduce((acc, z) => {
+                acc.schools += z.school_count || 0;
+                acc.teachers += z.total_teachers || 0;
+                acc.aux += z.total_aux || 0;
+                acc.learners += z.total_learners || 0;
+                return acc;
+            }, { schools:0, teachers:0, aux:0, learners:0 });
+
+            return (
+                <div className="min-h-screen bg-gray-50">
+                    <div className="gradient-primary text-white p-4 shadow-lg">
+                        <div className="flex justify-between items-center">
+                            <div><div className="flex items-center space-x-2"><i className="fas fa-crown text-xl"></i><h1 className="text-xl font-bold">Admin Dashboard</h1></div><p className="text-sm opacity-90 mt-1"><i className="fas fa-envelope mr-1"></i>{profile?.email}</p></div>
+                            <button onClick={logout} className="p-2 bg-white/20 rounded-lg hover:bg-white/30 transition-all duration-300" title="Logout"><i className="fas fa-sign-out-alt"></i></button>
+                        </div>
+                    </div>
+                    <div className="p-4">
+                        <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-5 gap-3 mb-4">
+                            <div className="bg-white rounded-xl p-4 shadow"><i className="fas fa-map-marked text-green-600 text-xl mb-1"></i><p className="text-2xl font-bold">{zoneList.length}</p><p className="text-xs text-gray-500">Zones</p></div>
+                            <div className="bg-white rounded-xl p-4 shadow"><i className="fas fa-school text-blue-600 text-xl mb-1"></i><p className="text-2xl font-bold">{totals.schools}</p><p className="text-xs text-gray-500">Schools</p></div>
+                            <div className="bg-white rounded-xl p-4 shadow"><i className="fas fa-users text-purple-600 text-xl mb-1"></i><p className="text-2xl font-bold">{totals.teachers}</p><p className="text-xs text-gray-500">Teachers</p></div>
+                            <div className="bg-white rounded-xl p-4 shadow"><i className="fas fa-user-tie text-orange-600 text-xl mb-1"></i><p className="text-2xl font-bold">{totals.aux}</p><p className="text-xs text-gray-500">Auxiliary</p></div>
+                            <div className="bg-white rounded-xl p-4 shadow"><i className="fas fa-book-open text-orange-600 text-xl mb-1"></i><p className="text-2xl font-bold">{totals.learners}</p><p className="text-xs text-gray-500">Learners</p></div>
+                        </div>
+                        <div className="flex justify-between items-center mb-3">
+                            <h2 className="font-bold flex items-center"><i className="fas fa-layer-group text-green-600 mr-2"></i>All Zones Overview</h2>
+                            <span className="text-xs bg-gray-200 px-2 py-1 rounded-full">{zones.length} of {zoneList.length} active</span>
+                        </div>
+                        {loading ? <LoadingSpinner /> : <ZoneCards zones={zones} />}
+                    </div>
+                </div>
+            );
+        };
+
+        // ==================== MAIN APP ====================
+        const App = () => {
+            const [session, setSession] = React.useState(null);
+            const [profile, setProfile] = React.useState(null);
+            const [loading, setLoading] = React.useState(true);
+            const fetchedRef = React.useRef(false);
+
+            React.useEffect(() => {
+                supabaseClient.auth.getSession().then(({ data: { session } }) => {
+                    setSession(session);
+                    if (session?.user && !fetchedRef.current) { fetchedRef.current = true; fetchProfile(session.user.id); }
+                    else setLoading(false);
+                });
+                const { data: { subscription } } = supabaseClient.auth.onAuthStateChange((_event, session) => {
+                    setSession(session);
+                    if (session?.user) { fetchedRef.current = false; fetchProfile(session.user.id); }
+                    else { setProfile(null); setLoading(false); }
+                });
+                return () => subscription.unsubscribe();
+            }, []);
+
+            const fetchProfile = async (userId) => {
+                try {
+                    const { data: profileData, error } = await supabaseClient.from('profiles').select('*').eq('id', userId).maybeSingle();
+                    if (error) throw error;
+                    if (profileData?.zone_id) {
+                        const { data: zoneData } = await supabaseClient.from('zones').select('*').eq('id', profileData.zone_id).single();
+                        profileData.zones = zoneData;
+                    }
+                    setProfile(profileData);
+                } catch (error) { console.error('Error fetching profile:', error); }
+                finally { setLoading(false); }
+            };
+
+            if (loading) return <div className="min-h-screen flex items-center justify-center"><div className="loading-spinner"></div><p className="ml-3 text-gray-600">Loading ZMIS...</p></div>;
+            if (!session) return <LoginPage />;
+            const isAdmin = profile?.email === 'admin@llre.emis' || profile?.role === 'admin';
+            return isAdmin ? <AdminPage profile={profile} /> : <OfficerPage profile={profile} />;
+        };
+
+        // ==================== RENDER ====================
+        const root = ReactDOM.createRoot(document.getElementById('root'));
+        root.render(<App />);
+    </script>
+</body>
+</html>
